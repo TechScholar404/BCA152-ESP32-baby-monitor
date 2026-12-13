@@ -17,7 +17,7 @@
 namespace {
 
 constexpr size_t kWindowSamples = 16000;
-constexpr size_t kHopSamples = 8000;
+constexpr size_t kHopSamples = 4000;
 constexpr uint8_t kBufferCount = 2;
 
 constexpr float kCryThreshold = 0.80f;
@@ -33,14 +33,23 @@ static_assert(
 );
 
 static_assert(
-    kHopSamples * 2 == kWindowSamples,
-    "Expected 50% overlap"
+    kHopSamples * 4 == kWindowSamples,
+    "Expected 75% overlap"
 );
 
 struct AudioWindow {
     uint8_t index;
     uint32_t sequence;
 };
+
+struct AudioChunk {
+    uint32_t sequence;
+    int16_t pcm[kChunkSamples];
+};
+
+constexpr unsigned kPcmQueueDepth = 16;
+QueueHandle_t pcmQueue = nullptr;
+CryEventCallback eventCallback = nullptr;
 
 int16_t buffers[kBufferCount][kWindowSamples];
 
@@ -181,141 +190,133 @@ void logAudioQuality(const int16_t *pcm) {
     );
 }
 
-// Audio acquisition task.
+// FeedTask acquires PCM chunks from the I2S microphone.
+// The queue transfers a copy of each chunk to DetectTask.
 void FeedTask(void *) {
-
-    int16_t pcm[kChunkSamples];
-
-    int active = -1;
-    size_t used = 0;
-
+    AudioChunk chunk{};
     uint32_t sequence = 0;
-    bool dropWarning = false;
-
+    bool warned = false;
     ESP_LOGI("FEED", "FeedTask started");
 
     while (true) {
-
-        if (!micRead(pcm)) {
-
-            ESP_LOGW(
-                "FEED",
-                "Microphone read failed; resetting window"
-            );
-
-            if (active >= 0) {
-                returnBuffer(
-                    static_cast<uint8_t>(active)
-                );
-            }
-
-            active = -1;
-            used = 0;
-            ++sequence;
-
+        chunk.sequence = sequence++;
+        if (!micRead(chunk.pcm)) {
+            ESP_LOGW("FEED", "Microphone read failed");
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
 
+        if (xQueueSend(pcmQueue, &chunk, 0) != pdPASS) {
+            if (!warned) {
+                ESP_LOGW("FEED", "PCM queue full; dropping chunk");
+                warned = true;
+            }
+        } else {
+            warned = false;
+        }
+    }
+}
+
+// DetectTask prepares time-ordered audio windows for the inference task.
+void DetectTask(void *) {
+    AudioChunk chunk{};
+    int active = -1;
+    size_t used = 0;
+    uint32_t windowSequence = 0;
+    uint32_t previousChunk = 0;
+    bool havePrevious = false;
+    bool warned = false;
+
+    ESP_LOGI("DETECT", "DetectTask started");
+
+    while (true) {
+        if (xQueueReceive(pcmQueue, &chunk, portMAX_DELAY) != pdTRUE) {
+            continue;
+        }
+
+        if (havePrevious && chunk.sequence != previousChunk + 1u) {
+            if (active >= 0) {
+                returnBuffer(static_cast<uint8_t>(active));
+            }
+            active = -1;
+            used = 0;
+            ++windowSequence;
+            ESP_LOGW("DETECT", "PCM gap; restarting audio window");
+        }
+
+        previousChunk = chunk.sequence;
+        havePrevious = true;
+
         for (size_t i = 0; i < kChunkSamples; ++i) {
-
             if (active < 0) {
-
                 uint8_t index;
-
-                if (xQueueReceive(
-                        freeBuffers,
-                        &index,
-                        0
-                    ) != pdTRUE) {
-
-                    if (!dropWarning) {
-
-                        ESP_LOGW(
-                            "FEED",
-                            "Audio overrun; window reset"
-                        );
-
-                        dropWarning = true;
-                        ++sequence;
+                if (xQueueReceive(freeBuffers, &index, 0) != pdTRUE) {
+                    if (!warned) {
+                        ESP_LOGW("DETECT", "No free audio buffer; dropping audio");
+                        ++windowSequence;
+                        warned = true;
                     }
-
                     break;
                 }
-
                 active = index;
                 used = 0;
-                dropWarning = false;
+                warned = false;
             }
 
-            buffers[active][used++] = pcm[i];
-
+            buffers[active][used++] = chunk.pcm[i];
             if (used != kWindowSamples) {
                 continue;
             }
 
-            const uint8_t completed =
-                static_cast<uint8_t>(active);
+            const uint8_t completed = static_cast<uint8_t>(active);
+            AudioWindow frame{completed, windowSequence++};
 
-            AudioWindow frame{
-                completed,
-                sequence++
-            };
-
+            // Preserve 75% overlap before handing ownership to ActionTask.
             uint8_t next;
-
-            // Preserve the newest half of the window.
-            // Copy before transferring buffer ownership.
-            if (xQueueReceive(
-                    freeBuffers,
-                    &next,
-                    0
-                ) == pdTRUE) {
-
-                std::memcpy(
-                    buffers[next],
-                    buffers[completed] + kHopSamples,
-                    (kWindowSamples - kHopSamples)
-                        * sizeof(int16_t)
-                );
-
+            if (xQueueReceive(freeBuffers, &next, 0) == pdTRUE) {
+                std::memcpy(buffers[next],
+                            buffers[completed] + kHopSamples,
+                            (kWindowSamples - kHopSamples) * sizeof(int16_t));
                 active = next;
                 used = kWindowSamples - kHopSamples;
-
             } else {
-
                 active = -1;
                 used = 0;
-                ++sequence;
-
-                ESP_LOGW(
-                    "FEED",
-                    "Overlap unavailable; restarting window"
-                );
+                ++windowSequence;
+                ESP_LOGW("DETECT", "Overlap unavailable; restarting window");
             }
 
             ESP_ERROR_CHECK(
-                xQueueSend(
-                    readyBuffers,
-                    &frame,
-                    0
-                ) == pdPASS
-                    ? ESP_OK
-                    : ESP_FAIL
+                xQueueSend(readyBuffers, &frame, 0) == pdPASS
+                    ? ESP_OK : ESP_FAIL
             );
         }
     }
 }
 
-// Live classification verification for Commit 5.
-void DetectTask(void *) {
+// Events are emitted only when the confirmed state changes.
+// Unknown/uncertain results never manufacture a false clearing event.
+bool updateCryEvent(CryState state, bool &reportedCrying) {
+    if (state == CryState::Uncertain) {
+        return false;
+    }
+    const bool crying = (state == CryState::Crying);
+    if (crying == reportedCrying) {
+        return false;
+    }
+    reportedCrying = crying;
+    return true;
+}
+
+void ActionTask(void *) {
 
     CryConfirmation confirmation;
+    bool reportedCrying = false;
 
     uint32_t previousSequence = 0;
     bool havePrevious = false;
 
-    ESP_LOGI("DETECT", "DetectTask started");
+    ESP_LOGI("ACTION", "ActionTask started");
 
     while (true) {
 
@@ -336,7 +337,7 @@ void DetectTask(void *) {
             confirmation.reset();
 
             ESP_LOGW(
-                "DETECT",
+                "ACTION",
                 "Audio discontinuity; confirmation reset"
             );
         }
@@ -363,7 +364,7 @@ void DetectTask(void *) {
             confirmation.reset();
 
             ESP_LOGE(
-                "DETECT",
+                "ACTION",
                 "Classification failed; status unknown"
             );
 
@@ -376,17 +377,21 @@ void DetectTask(void *) {
         );
 
         ESP_LOGI(
-            "DETECT",
+            "ACTION",
             "Crying: %.2f%% | Noise: %.2f%% | Status: %s",
             result.crying * 100.0f,
             result.noise * 100.0f,
             stateText(state)
         );
 
+        if (updateCryEvent(state, reportedCrying) && eventCallback) {
+            eventCallback(reportedCrying);
+        }
+
         if (kAudioDiagnostics) {
 
             ESP_LOGI(
-                "DETECT",
+                "ACTION",
                 "DSP: %lu ms | Inference: %lu ms",
                 static_cast<unsigned long>(
                     result.dsp_ms
@@ -402,7 +407,11 @@ void DetectTask(void *) {
 } // namespace
 
 // Initialize the audio subsystem.
-void startAudio() {
+void startAudio(CryEventCallback callback) {
+
+    eventCallback = callback;
+
+    pcmQueue = xQueueCreate(kPcmQueueDepth, sizeof(AudioChunk));
 
     freeBuffers = xQueueCreate(
         kBufferCount,
@@ -415,7 +424,7 @@ void startAudio() {
     );
 
     ESP_ERROR_CHECK(
-        freeBuffers && readyBuffers
+        pcmQueue && freeBuffers && readyBuffers
             ? ESP_OK
             : ESP_ERR_NO_MEM
     );
@@ -453,8 +462,8 @@ void startAudio() {
 
     ESP_ERROR_CHECK(
         xTaskCreate(
-            DetectTask,
-            "DetectTask",
+            ActionTask,
+            "ActionTask",
             16384,
             nullptr,
             3,
@@ -462,6 +471,17 @@ void startAudio() {
         ) == pdPASS
             ? ESP_OK
             : ESP_FAIL
+    );
+
+    ESP_ERROR_CHECK(
+        xTaskCreate(
+            DetectTask,
+            "DetectTask",
+            4096,
+            nullptr,
+            4,
+            nullptr
+        ) == pdPASS ? ESP_OK : ESP_FAIL
     );
 
     ESP_ERROR_CHECK(
