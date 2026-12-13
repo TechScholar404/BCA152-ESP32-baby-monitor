@@ -1,5 +1,13 @@
 idf_component_register(
-    SRCS "main.cpp"
-    INCLUDE_DIRS "." "../include"
-    PRIV_REQUIRES log
+    SRCS
+        "main.cpp"
+        "AppDriver.cpp"
+        "AppAudio.cpp"
+    INCLUDE_DIRS
+        "."
+        "../include"
+    PRIV_REQUIRES
+        log
+        freertos
+        esp_driver_i2s
 )
