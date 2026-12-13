@@ -1,39 +1,28 @@
-﻿# Edge Impulse Model Verification
+﻿## On-Device Model Verification
 
-## Model Information
+- Board: ESP32 Dev Module
+- Framework: ESP-IDF 6.1.0
+- Sample frequency: 16000 Hz
+- Input frame size: 16000 samples
+- Model labels: crying, noise
+- Test input: Synthetic silence
+- Crying confidence: 0.17969
+- Noise confidence: 0.82031
+- DSP processing time: 94 ms
+- Inference time: 55 ms
+- Total DSP and inference time: 149 ms
+- Result: PASSED
 
-- Project: Baby-cry-detector Mandy Madongyi
-- Project ID: 1191186
-- Target: Espressif ESP-EYE
-- Deployment: C++ library
-- Inference engine: EON Compiler
-- Optimization: Quantized (int8)
+## SDK Compatibility Corrections
 
-## Model Performance Estimates
+- Added ESP-IDF early component registration.
+- Configured GCC missing-field-initializers compatibility.
+- Initialized registration_external in:
+  - tree_ensemble_classifier.cc
+  - batch_matmul.cc
+  - complex_abs.cc
+- Initialized output_size to nullptr in select.cc.
+- Added a null-pointer check before freeing output_size.
 
-| Metric | Result |
-|---|---|
-| Accuracy | 93.01% |
-| Latency | 279 ms |
-| RAM | 30.7 KB |
-| Classifier flash | 62.2 KB |
-
-## Verification Results
-
-- [x] Project successfully cloned
-- [x] Target device configured
-- [x] C++ library selected
-- [x] EON Compiler selected
-- [x] Quantized int8 selected
-- [x] Model deployment build successful
-- [ ] SDK downloaded and extracted
-- [ ] SDK integrated into PlatformIO
-- [ ] Physical ESP32 inference verified
-
-## Hardware Adaptation
-
-The original Baby Monitor project uses ESP32-S3 Box Lite.
-This implementation uses ESP32 DevKit V1 and INMP441.
-
-The reported performance values are Edge Impulse estimates.
-Physical ESP32 testing is required.
+These local SDK corrections must be reapplied after
+extracting a fresh copy of the original model export.
