@@ -5,10 +5,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -16,9 +16,9 @@
 
 namespace {
 
-constexpr size_t kWindowSamples = 16000;
-constexpr size_t kHopSamples = 4000;
-constexpr uint8_t kBufferCount = 2;
+constexpr size_t kSliceSamples = kModelSliceSamples;
+constexpr unsigned kPcmQueueDepth = 32; // 256 ms at 128 samples/chunk
+constexpr unsigned kHeapLogIntervalMs = 5000;
 
 constexpr float kCryThreshold = 0.80f;
 constexpr float kNoiseThreshold = 0.65f;
@@ -33,12 +33,11 @@ static_assert(
 );
 
 static_assert(
-    kHopSamples * 4 == kWindowSamples,
-    "Expected 75% overlap"
+    kSliceSamples * 4 == kModelWindowSamples,
+    "Expected four continuous-inference slices"
 );
 
-struct AudioWindow {
-    uint8_t index;
+struct AudioSlice {
     uint32_t sequence;
 };
 
@@ -47,14 +46,22 @@ struct AudioChunk {
     int16_t pcm[kChunkSamples];
 };
 
-constexpr unsigned kPcmQueueDepth = 16;
 QueueHandle_t pcmQueue = nullptr;
 CryEventCallback eventCallback = nullptr;
 
-int16_t buffers[kBufferCount][kWindowSamples];
+// One immutable slice is shared by DetectTask and ActionTask.
+// The producer continues to collect chunks while the consumer owns the slice.
+int16_t slice[kSliceSamples];
+QueueHandle_t readySlices = nullptr;
+QueueHandle_t sliceDone = nullptr;
 
-QueueHandle_t freeBuffers = nullptr;
-QueueHandle_t readyBuffers = nullptr;
+void logHeap(const char* stage) {
+    constexpr uint32_t caps = MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+    ESP_LOGI("MEM", "%s: Free heap=%u bytes | Largest block=%u bytes",
+             stage,
+             static_cast<unsigned>(heap_caps_get_free_size(caps)),
+             static_cast<unsigned>(heap_caps_get_largest_free_block(caps)));
+}
 
 enum class CryState {
     Uncertain,
@@ -138,15 +145,6 @@ const char *stateText(CryState state) {
     }
 }
 
-void returnBuffer(uint8_t index) {
-
-    ESP_ERROR_CHECK(
-        xQueueSend(freeBuffers, &index, 0) == pdPASS
-            ? ESP_OK
-            : ESP_FAIL
-    );
-}
-
 void logAudioQuality(const int16_t *pcm) {
 
     if (!kAudioDiagnostics) {
@@ -159,7 +157,7 @@ void logAudioQuality(const int16_t *pcm) {
     int peak = 0;
     unsigned clipped = 0;
 
-    for (size_t i = 0; i < kWindowSamples; ++i) {
+    for (size_t i = 0; i < kSliceSamples; ++i) {
 
         const int32_t value = pcm[i];
 
@@ -184,8 +182,8 @@ void logAudioQuality(const int16_t *pcm) {
         "AUDIO",
         "Peak=%d RMS=%.2f DC=%.2f Clipped=%u",
         peak,
-        std::sqrt(sumSquares / kWindowSamples),
-        sum / kWindowSamples,
+        std::sqrt(sumSquares / kSliceSamples),
+        sum / kSliceSamples,
         clipped
     );
 }
@@ -217,15 +215,15 @@ void FeedTask(void *) {
     }
 }
 
-// DetectTask prepares time-ordered audio windows for the inference task.
+// DetectTask owns the PCM slice except while ActionTask is classifying.
+// FeedTask collects new chunks into pcmQueue during that time. If inference
+// or cloud processing falls behind, a sequence gap invalidates the stream.
 void DetectTask(void *) {
     AudioChunk chunk{};
-    int active = -1;
     size_t used = 0;
-    uint32_t windowSequence = 0;
+    uint32_t sliceSequence = 0;
     uint32_t previousChunk = 0;
     bool havePrevious = false;
-    bool warned = false;
 
     ESP_LOGI("DETECT", "DetectTask started");
 
@@ -235,95 +233,78 @@ void DetectTask(void *) {
         }
 
         if (havePrevious && chunk.sequence != previousChunk + 1u) {
-            if (active >= 0) {
-                returnBuffer(static_cast<uint8_t>(active));
-            }
-            active = -1;
             used = 0;
-            ++windowSequence;
-            ESP_LOGW("DETECT", "PCM gap; restarting audio window");
+            ++sliceSequence;
+            ESP_LOGW("DETECT", "PCM gap; restarting audio slice");
         }
 
         previousChunk = chunk.sequence;
         havePrevious = true;
 
         for (size_t i = 0; i < kChunkSamples; ++i) {
-            if (active < 0) {
-                uint8_t index;
-                if (xQueueReceive(freeBuffers, &index, 0) != pdTRUE) {
-                    if (!warned) {
-                        ESP_LOGW("DETECT", "No free audio buffer; dropping audio");
-                        ++windowSequence;
-                        warned = true;
-                    }
-                    break;
-                }
-                active = index;
-                used = 0;
-                warned = false;
-            }
+            slice[used++] = chunk.pcm[i];
 
-            buffers[active][used++] = chunk.pcm[i];
-            if (used != kWindowSamples) {
+            if (used != kSliceSamples) {
                 continue;
             }
 
-            const uint8_t completed = static_cast<uint8_t>(active);
-            AudioWindow frame{completed, windowSequence++};
-
-            // Preserve 75% overlap before handing ownership to ActionTask.
-            uint8_t next;
-            if (xQueueReceive(freeBuffers, &next, 0) == pdTRUE) {
-                std::memcpy(buffers[next],
-                            buffers[completed] + kHopSamples,
-                            (kWindowSamples - kHopSamples) * sizeof(int16_t));
-                active = next;
-                used = kWindowSamples - kHopSamples;
-            } else {
-                active = -1;
-                used = 0;
-                ++windowSequence;
-                ESP_LOGW("DETECT", "Overlap unavailable; restarting window");
-            }
-
+            const AudioSlice ready{sliceSequence++};
             ESP_ERROR_CHECK(
-                xQueueSend(readyBuffers, &frame, 0) == pdPASS
+                xQueueSend(readySlices, &ready, portMAX_DELAY) == pdPASS
                     ? ESP_OK : ESP_FAIL
             );
+
+            // Do not overwrite or reuse a slice while the model
+            // reads it. The bounded PCM queue absorbs new microphone data.
+            uint8_t done = 0;
+            ESP_ERROR_CHECK(
+                xQueueReceive(sliceDone, &done, portMAX_DELAY) == pdTRUE
+                    ? ESP_OK : ESP_FAIL
+            );
+            used = 0; // The SDK keeps the rolling feature window, not raw PCM.
         }
     }
 }
 
 // Events are emitted only when the confirmed state changes.
-// Unknown/uncertain results never manufacture a false clearing event.
-bool updateCryEvent(CryState state, bool &reportedCrying) {
-    if (state == CryState::Uncertain) {
-        return false;
+// Diagnostic hold for the reported state only. Never sleep the audio task.
+struct ReportGate {
+    bool on = false;
+    TickType_t started = 0;
+    bool change(CryState state, TickType_t now) {
+        if (state == CryState::Uncertain) return false;
+        if (state == CryState::Crying) {
+            if (on) return false;
+            on = true;
+            started = now;
+            return true;
+        }
+        if (!on || static_cast<TickType_t>(now - started) < pdMS_TO_TICKS(10000))
+            return false;
+        on = false;
+        return true;
     }
-    const bool crying = (state == CryState::Crying);
-    if (crying == reportedCrying) {
-        return false;
-    }
-    reportedCrying = crying;
-    return true;
-}
+};
 
 void ActionTask(void *) {
 
     CryConfirmation confirmation;
-    bool reportedCrying = false;
+    ReportGate report;
 
     uint32_t previousSequence = 0;
     bool havePrevious = false;
+    TickType_t lastHeapLog = 0;
+    bool firstHeapLog = true;
 
     ESP_LOGI("ACTION", "ActionTask started");
+    resetAudioClassifier();
 
     while (true) {
 
-        AudioWindow frame{};
+        AudioSlice frame{};
 
         if (xQueueReceive(
-                readyBuffers,
+                readySlices,
                 &frame,
                 portMAX_DELAY
             ) != pdTRUE) {
@@ -335,33 +316,53 @@ void ActionTask(void *) {
             frame.sequence != previousSequence + 1u) {
 
             confirmation.reset();
+            resetAudioClassifier();
 
             ESP_LOGW(
                 "ACTION",
-                "Audio discontinuity; confirmation reset"
+                "Audio discontinuity; model and confirmation reset"
             );
         }
 
         previousSequence = frame.sequence;
         havePrevious = true;
 
-        logAudioQuality(buffers[frame.index]);
+        const TickType_t now = xTaskGetTickCount();
+        if (firstHeapLog ||
+            now - lastHeapLog >= pdMS_TO_TICKS(kHeapLogIntervalMs)) {
+            logHeap("Before inference");
+            lastHeapLog = now;
+            firstHeapLog = false;
+        }
+
+        logAudioQuality(slice);
 
         AudioPrediction result{};
 
-        const bool success = classifyAudio(
-            buffers[frame.index],
-            kWindowSamples,
+        const ClassificationStatus status = classifyAudioSlice(
+            slice,
+            kSliceSamples,
             result
         );
 
-        returnBuffer(frame.index);
+        // Release the shared slice before reporting cloud events.
+        const uint8_t done = 1;
+        ESP_ERROR_CHECK(
+            xQueueSend(sliceDone, &done, portMAX_DELAY) == pdPASS
+                ? ESP_OK : ESP_FAIL
+        );
 
-        if (!success ||
+        if (status == ClassificationStatus::WarmingUp) {
+            continue;
+        }
+
+        if (status != ClassificationStatus::Ready ||
             !std::isfinite(result.crying) ||
             !std::isfinite(result.noise)) {
 
             confirmation.reset();
+            resetAudioClassifier();
+            logHeap("Inference failure");
 
             ESP_LOGE(
                 "ACTION",
@@ -384,8 +385,10 @@ void ActionTask(void *) {
             stateText(state)
         );
 
-        if (updateCryEvent(state, reportedCrying) && eventCallback) {
-            eventCallback(reportedCrying);
+        if (eventCallback && report.change(state, xTaskGetTickCount())) {
+            ESP_LOGI("ACTION", "RainMaker request: %s (10 s minimum ON)",
+                     report.on ? "ON" : "OFF");
+            eventCallback(report.on);
         }
 
         if (kAudioDiagnostics) {
@@ -411,27 +414,16 @@ void startAudio(CryEventCallback callback) {
 
     eventCallback = callback;
 
+    logHeap("Before audio initialization");
     pcmQueue = xQueueCreate(kPcmQueueDepth, sizeof(AudioChunk));
-
-    freeBuffers = xQueueCreate(
-        kBufferCount,
-        sizeof(uint8_t)
-    );
-
-    readyBuffers = xQueueCreate(
-        kBufferCount,
-        sizeof(AudioWindow)
-    );
+    readySlices = xQueueCreate(1, sizeof(AudioSlice));
+    sliceDone = xQueueCreate(1, sizeof(uint8_t));
 
     ESP_ERROR_CHECK(
-        pcmQueue && freeBuffers && readyBuffers
+        pcmQueue && readySlices && sliceDone
             ? ESP_OK
             : ESP_ERR_NO_MEM
     );
-
-    for (uint8_t i = 0; i < kBufferCount; ++i) {
-        returnBuffer(i);
-    }
 
     micInit();
 
@@ -448,15 +440,15 @@ void startAudio(CryEventCallback callback) {
 
     ESP_LOGI(
         "AUDIO",
-        "Window size: %u samples",
-        static_cast<unsigned>(kWindowSamples)
+        "Model window: %u samples",
+        static_cast<unsigned>(kModelWindowSamples)
     );
 
     ESP_LOGI(
         "AUDIO",
         "Target detection interval: %u ms",
         static_cast<unsigned>(
-            kHopSamples * 1000 / kSampleRate
+            kSliceSamples * 1000 / kSampleRate
         )
     );
 
@@ -497,6 +489,9 @@ void startAudio(CryEventCallback callback) {
             : ESP_FAIL
     );
 
+    ESP_LOGI("AUDIO", "Continuous inference: %u-byte PCM slice, %u queued chunks",
+             static_cast<unsigned>(sizeof(slice)), kPcmQueueDepth);
+    logHeap("After audio initialization");
     ESP_LOGI(
         "BABY_MONITOR",
         "Audio system ready"
