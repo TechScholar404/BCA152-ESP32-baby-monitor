@@ -1,8 +1,19 @@
 #include "AppDriver.hpp"
 #include "driver/i2s_std.h"
 #include "esp_err.h"
+#include "esp_log.h"
+
+namespace {
+
+constexpr const char* TAG = "DRIVER";
+
+// Experimental microphone gain.
+// Set to 1 to restore original sensitivity.
+constexpr int32_t MIC_GAIN = 2;
 
 static i2s_chan_handle_t mic = nullptr;
+
+} // namespace
 
 void micInit()
 {
@@ -11,6 +22,9 @@ void micInit()
             I2S_NUM_AUTO,
             I2S_ROLE_MASTER
         );
+
+    channel.dma_desc_num = 4;
+    channel.dma_frame_num = 128;
 
     ESP_ERROR_CHECK(
         i2s_new_channel(&channel, nullptr, &mic)
@@ -42,11 +56,23 @@ void micInit()
     ESP_ERROR_CHECK(
         i2s_channel_enable(mic)
     );
+
+    ESP_LOGI(
+        TAG,
+        "Microphone gain: %dx",
+        static_cast<int>(MIC_GAIN)
+    );
 }
 
-bool micRead(int16_t *pcm)
+bool micRead(int16_t* pcm)
 {
+    if (pcm == nullptr || mic == nullptr) {
+        ESP_LOGE(TAG, "Invalid microphone state");
+        return false;
+    }
+
     static int32_t raw[2 * kChunkSamples];
+
     size_t bytes = 0;
 
     esp_err_t err = i2s_channel_read(
@@ -57,19 +83,50 @@ bool micRead(int16_t *pcm)
         1000
     );
 
-    if (err != ESP_OK || bytes != sizeof(raw))
+    if (err != ESP_OK) {
+        ESP_LOGE(
+            TAG,
+            "I2S read failed: %s",
+            esp_err_to_name(err)
+        );
+
         return false;
+    }
+
+    if (bytes != sizeof(raw)) {
+        ESP_LOGW(
+            TAG,
+            "Incomplete audio: %u/%u bytes",
+            static_cast<unsigned>(bytes),
+            static_cast<unsigned>(sizeof(raw))
+        );
+
+        return false;
+    }
 
     for (size_t i = 0; i < kChunkSamples; ++i)
     {
-        uint32_t v =
+        // Read left channel (L/R connected to GND).
+        const uint32_t value =
             static_cast<uint32_t>(raw[2 * i]) >> 16;
 
-        int32_t s = v >= 0x8000u
-            ? int32_t(v) - 65536
-            : int32_t(v);
+        // Convert to signed PCM.
+        int32_t sample =
+            value >= 0x8000u
+                ? static_cast<int32_t>(value) - 65536
+                : static_cast<int32_t>(value);
 
-        pcm[i] = static_cast<int16_t>(s);
+        // Apply digital amplification.
+        sample *= MIC_GAIN;
+
+        // Prevent integer wraparound.
+        if (sample > 32767) {
+            sample = 32767;
+        } else if (sample < -32768) {
+            sample = -32768;
+        }
+
+        pcm[i] = static_cast<int16_t>(sample);
     }
 
     return true;
