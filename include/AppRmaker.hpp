@@ -6,6 +6,7 @@
 class AppRmaker {
 public:
     esp_err_t init();
+    esp_err_t update(bool crying);
 
 private:
     esp_rmaker_node_t* m_rmaker_node = nullptr;

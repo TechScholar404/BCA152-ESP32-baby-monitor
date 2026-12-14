@@ -1,18 +1,22 @@
 #include "AppRmaker.hpp"
 
 #include "sdkconfig.h"
+#include "esp_err.h"
 #include "esp_log.h"
+#include "esp_rmaker_core.h"
 #include "esp_rmaker_standard_params.h"
 #include "esp_rmaker_standard_types.h"
 #include "esp_rmaker_utils.h"
 
-static constexpr char TAG[] = "RMAKER";
+namespace {
+    constexpr char TAG[] = "RMAKER";
+}
 
-esp_err_t AppRmaker::init() {
-
+// Initialize ESP RainMaker node.
+esp_err_t AppRmaker::init()
+{
     ESP_LOGI(TAG, "Initializing RainMaker");
 
-    // Configure the timezone.
 #ifdef CONFIG_ESP_RMAKER_DEF_TIMEZONE
     ESP_ERROR_CHECK(
         esp_rmaker_time_set_timezone(
@@ -25,49 +29,54 @@ esp_err_t AppRmaker::init() {
     esp_rmaker_config_t rainmaker_cfg = {};
     rainmaker_cfg.enable_time_sync = true;
 
-    // Create the Baby Monitor node.
+    // Create the baby monitor node.
     m_rmaker_node = esp_rmaker_node_init(
         &rainmaker_cfg,
         "Baby node",
         "esp.node.sensor"
     );
 
-    if (!m_rmaker_node) {
+    if (m_rmaker_node == nullptr) {
         ESP_LOGE(TAG, "Node initialization failed");
         return ESP_FAIL;
     }
 
     ESP_LOGI(TAG, "Node created: Baby node");
 
-    // Create the Cry sensor device.
+    // Create the cry sensor device.
     m_device = esp_rmaker_device_create(
         "Cry sensor",
         "esp.device.sensor",
         this
     );
 
-    if (!m_device) {
+    if (m_device == nullptr) {
         ESP_LOGE(TAG, "Device creation failed");
         return ESP_FAIL;
     }
 
-    // Add the device name parameter.
+    ESP_LOGI(TAG, "Device created: Cry sensor");
+
+    // Create device name parameter.
     esp_rmaker_param_t* name =
         esp_rmaker_name_param_create(
             ESP_RMAKER_DEF_NAME_PARAM,
             "Cry sensor"
         );
 
-    if (!name) {
+    if (name == nullptr) {
         ESP_LOGE(TAG, "Name parameter creation failed");
         return ESP_FAIL;
     }
 
     ESP_ERROR_CHECK(
-        esp_rmaker_device_add_param(m_device, name)
+        esp_rmaker_device_add_param(
+            m_device,
+            name
+        )
     );
 
-    // Create the read-only baby crying parameter.
+    // Create read-only baby crying parameter.
     m_cry_param = esp_rmaker_param_create(
         "Baby crying",
         "esp.param.toggle",
@@ -75,12 +84,12 @@ esp_err_t AppRmaker::init() {
         PROP_FLAG_READ
     );
 
-    if (!m_cry_param) {
+    if (m_cry_param == nullptr) {
         ESP_LOGE(TAG, "Crying parameter creation failed");
         return ESP_FAIL;
     }
 
-    // Configure the mobile application UI.
+    // Configure mobile application UI.
     ESP_ERROR_CHECK(
         esp_rmaker_param_add_ui_type(
             m_cry_param,
@@ -88,6 +97,7 @@ esp_err_t AppRmaker::init() {
         )
     );
 
+    // Add crying parameter to device.
     ESP_ERROR_CHECK(
         esp_rmaker_device_add_param(
             m_device,
@@ -95,6 +105,7 @@ esp_err_t AppRmaker::init() {
         )
     );
 
+    // Assign primary device parameter.
     ESP_ERROR_CHECK(
         esp_rmaker_device_assign_primary_param(
             m_device,
@@ -102,7 +113,7 @@ esp_err_t AppRmaker::init() {
         )
     );
 
-    // Attach the device to the RainMaker node.
+    // Register device under RainMaker node.
     ESP_ERROR_CHECK(
         esp_rmaker_node_add_device(
             m_rmaker_node,
@@ -110,14 +121,70 @@ esp_err_t AppRmaker::init() {
         )
     );
 
-    ESP_LOGI(TAG, "Device created: Cry sensor");
+    ESP_LOGI(
+        TAG,
+        "Parameter created: Baby crying = false"
+    );
 
     ESP_LOGI(
         TAG,
-        "Parameter created: Baby crying = false (read-only)"
+        "Local RainMaker configuration ready"
     );
 
-    ESP_LOGI(TAG, "Local RainMaker configuration ready");
+    return ESP_OK;
+}
+
+// Report confirmed baby crying events.
+esp_err_t AppRmaker::update(bool crying)
+{
+    if (m_cry_param == nullptr) {
+        ESP_LOGE(TAG, "Crying parameter not initialized");
+        return ESP_ERR_INVALID_STATE;
+    }
+
+    // Update the RainMaker cloud parameter.
+    esp_err_t err =
+        esp_rmaker_param_update_and_report(
+            m_cry_param,
+            esp_rmaker_bool(crying)
+        );
+
+    if (err != ESP_OK) {
+        ESP_LOGE(
+            TAG,
+            "Parameter update failed: %s",
+            esp_err_to_name(err)
+        );
+
+        return err;
+    }
+
+    ESP_LOGI(
+        TAG,
+        "Baby crying = %s",
+        crying ? "ON" : "OFF"
+    );
+
+    // Send a mobile notification when crying starts.
+    if (crying) {
+
+        err = esp_rmaker_raise_alert("crying");
+
+        if (err != ESP_OK) {
+            ESP_LOGE(
+                TAG,
+                "Alert failed: %s",
+                esp_err_to_name(err)
+            );
+
+            return err;
+        }
+
+        ESP_LOGI(
+            TAG,
+            "Baby crying alert submitted"
+        );
+    }
 
     return ESP_OK;
 }
