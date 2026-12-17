@@ -1,3 +1,4 @@
+
 #include "AppRmaker.hpp"
 
 #include "sdkconfig.h"
@@ -43,10 +44,10 @@ esp_err_t AppRmaker::init()
 
     ESP_LOGI(TAG, "Node created: Baby node");
 
-    // Create the cry sensor device.
+    // Create a virtual motion sensor for Alexa integration.
     m_device = esp_rmaker_device_create(
         "Cry sensor",
-        "esp.device.sensor",
+        "esp.device.motion-sensor",
         this
     );
 
@@ -76,10 +77,11 @@ esp_err_t AppRmaker::init()
         )
     );
 
-    // Create read-only baby crying parameter.
+    // Create read-only crying detection parameter.
+    // Alexa will interpret crying as virtual motion.
     m_cry_param = esp_rmaker_param_create(
         "Baby crying",
-        "esp.param.toggle",
+        "esp.param.motion-detection-state",
         esp_rmaker_bool(false),
         PROP_FLAG_READ
     );
@@ -142,7 +144,7 @@ esp_err_t AppRmaker::update(bool crying)
         return ESP_ERR_INVALID_STATE;
     }
 
-    // Update the RainMaker cloud parameter.
+    // Update RainMaker cloud and virtual sensor state.
     esp_err_t err =
         esp_rmaker_param_update_and_report(
             m_cry_param,
