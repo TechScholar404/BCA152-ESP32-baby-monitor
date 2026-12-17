@@ -7,3 +7,5 @@
 # ESP-IDF generated dependencies and backups
 managed_components/
 sdkconfig.esp32dev.old
+
+src/ei_secrets.h

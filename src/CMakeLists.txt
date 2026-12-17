@@ -5,6 +5,7 @@ idf_component_register(
         "AppAudio.cpp"
         "AppModel.cpp"
         "AppRmaker.cpp"
+        "AppUploader.cpp"
 
     INCLUDE_DIRS
         "."
@@ -13,6 +14,7 @@ idf_component_register(
     PRIV_REQUIRES
         log
         freertos
+        esp_driver_gpio
         esp_driver_i2s
         esp_timer
         ei_model
@@ -20,4 +22,9 @@ idf_component_register(
         esp_event
         esp_netif
         esp_wifi
+        esp_http_client
+        esp-tls
+        mbedtls
+        heap
+        espressif__rmaker_common_events
 )
