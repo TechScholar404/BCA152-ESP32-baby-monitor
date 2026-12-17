@@ -8,19 +8,20 @@
 #include "esp_log.h"
 #include "edge-impulse-sdk/classifier/ei_run_classifier.h"
 
-// Verify microphone and model compatibility.
 static_assert(
     EI_CLASSIFIER_FREQUENCY == kSampleRate,
     "Sample rate mismatch"
 );
 
 static_assert(
-    EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE == kModelWindowSamples,
+    EI_CLASSIFIER_DSP_INPUT_FRAME_SIZE ==
+        kModelWindowSamples,
     "Audio frame size mismatch"
 );
 
 static_assert(
-    EI_CLASSIFIER_SLICE_SIZE == kModelSliceSamples,
+    EI_CLASSIFIER_SLICE_SIZE ==
+        kModelSliceSamples,
     "Model slice size mismatch"
 );
 
@@ -34,47 +35,52 @@ namespace {
 constexpr const char* TAG = "MODEL";
 
 const int16_t* activeSamples = nullptr;
+
 size_t activeCount = 0;
+
 float activeMean = 0.0f;
+
 unsigned acceptedSlices = 0;
 
-// Edge Impulse audio input callback.
 int getAudioData(
     size_t offset,
     size_t length,
     float* out
 ) {
-    if (!activeSamples ||
+
+    if (
+        !activeSamples ||
         !out ||
         offset > activeCount ||
-        length > activeCount - offset) {
-
+        length > activeCount - offset
+    ) {
         return -1;
     }
 
     for (size_t i = 0; i < length; ++i) {
 
-        // Remove DC offset.
         const float corrected =
             static_cast<float>(
                 activeSamples[offset + i]
             ) - activeMean;
 
-        // Preserve signed PCM range.
         out[i] = std::fmax(
             -32768.0f,
-            std::fmin(32767.0f, corrected)
+            std::fmin(
+                32767.0f,
+                corrected
+            )
         );
     }
 
     return 0;
 }
 
-// Measure microphone signal quality.
 void analyzeAudio(
     const int16_t* samples,
     size_t count
 ) {
+
     int64_t sum = 0;
     int64_t energy = 0;
 
@@ -88,7 +94,8 @@ void analyzeAudio(
         sum += sample;
 
         energy +=
-            static_cast<int64_t>(sample) * sample;
+            static_cast<int64_t>(sample) *
+            sample;
 
         const int32_t magnitude =
             sample < 0 ? -sample : sample;
@@ -97,29 +104,34 @@ void analyzeAudio(
             peak = magnitude;
         }
 
-        // Count samples reaching PCM limits.
-        if (sample == 32767 || sample == -32768) {
+        if (
+            sample == 32767 ||
+            sample == -32768
+        ) {
             ++clipped;
         }
     }
 
-    // Calculate DC offset.
     const double mean =
         static_cast<double>(sum) / count;
 
     activeMean = static_cast<float>(mean);
 
-    // Calculate RMS with DC offset removed.
     const double meanSquare =
         static_cast<double>(energy) / count;
 
     const double variance =
-        std::fmax(0.0, meanSquare - mean * mean);
+        std::fmax(
+            0.0,
+            meanSquare - mean * mean
+        );
 
     const float rms =
-        static_cast<float>(std::sqrt(variance));
+        static_cast<float>(
+            std::sqrt(variance)
+        );
 
-    ESP_LOGI(
+    ESP_LOGD(
         "AUDIO",
         "RMS=%.2f | Peak=%d | DC=%.2f | Clipped=%u",
         rms,
@@ -131,7 +143,6 @@ void analyzeAudio(
 
 } // namespace
 
-// Reset continuous inference state.
 void resetAudioClassifier() {
 
     activeSamples = nullptr;
@@ -147,19 +158,23 @@ void resetAudioClassifier() {
     );
 }
 
-// Classify a 250 ms audio slice.
 ClassificationStatus classifyAudioSlice(
     const int16_t* samples,
     size_t count,
     AudioPrediction& prediction
 ) {
+
     prediction = {};
 
-    // Validate incoming audio.
-    if (!samples ||
-        count != EI_CLASSIFIER_SLICE_SIZE) {
+    if (
+        !samples ||
+        count != EI_CLASSIFIER_SLICE_SIZE
+    ) {
 
-        ESP_LOGE(TAG, "Invalid audio slice");
+        ESP_LOGE(
+            TAG,
+            "Invalid audio slice"
+        );
 
         return ClassificationStatus::Failed;
     }
@@ -167,10 +182,8 @@ ClassificationStatus classifyAudioSlice(
     activeSamples = samples;
     activeCount = count;
 
-    // Calculate RMS, peak, DC and clipping.
     analyzeAudio(samples, count);
 
-    // Configure Edge Impulse signal.
     signal_t signal = {};
 
     signal.total_length = count;
@@ -178,7 +191,6 @@ ClassificationStatus classifyAudioSlice(
 
     ei_impulse_result_t result = {};
 
-    // Perform continuous inference.
     const EI_IMPULSE_ERROR status =
         run_classifier_continuous(
             &signal,
@@ -187,12 +199,10 @@ ClassificationStatus classifyAudioSlice(
             false
         );
 
-    // Release active audio references.
     activeSamples = nullptr;
     activeCount = 0;
     activeMean = 0.0f;
 
-    // Check inference result.
     if (status != EI_IMPULSE_OK) {
 
         ESP_LOGE(
@@ -204,17 +214,18 @@ ClassificationStatus classifyAudioSlice(
         return ClassificationStatus::Failed;
     }
 
-    // Collect four slices for the model window.
-    if (acceptedSlices <
-        EI_CLASSIFIER_SLICES_PER_MODEL_WINDOW) {
-
+    if (
+        acceptedSlices <
+        EI_CLASSIFIER_SLICES_PER_MODEL_WINDOW
+    ) {
         ++acceptedSlices;
     }
 
-    // Wait until the model is ready.
-    if (acceptedSlices <
+    if (
+        acceptedSlices <
             EI_CLASSIFIER_SLICES_PER_MODEL_WINDOW ||
-        result.timing.classification == 0) {
+        result.timing.classification == 0
+    ) {
 
         ESP_LOGI(
             TAG,
@@ -231,10 +242,11 @@ ClassificationStatus classifyAudioSlice(
     bool foundCrying = false;
     bool foundNoise = false;
 
-    // Extract model classification results.
-    for (size_t i = 0;
-         i < EI_CLASSIFIER_LABEL_COUNT;
-         ++i) {
+    for (
+        size_t i = 0;
+        i < EI_CLASSIFIER_LABEL_COUNT;
+        ++i
+    ) {
 
         const char* label =
             ei_classifier_inferencing_categories[i];
@@ -242,10 +254,11 @@ ClassificationStatus classifyAudioSlice(
         const float score =
             result.classification[i].value;
 
-        // Validate confidence values.
-        if (!std::isfinite(score) ||
+        if (
+            !std::isfinite(score) ||
             score < 0.0f ||
-            score > 1.0f) {
+            score > 1.0f
+        ) {
 
             ESP_LOGE(
                 TAG,
@@ -255,7 +268,9 @@ ClassificationStatus classifyAudioSlice(
             return ClassificationStatus::Failed;
         }
 
-        if (std::strcmp(label, "crying") == 0) {
+        if (
+            std::strcmp(label, "crying") == 0
+        ) {
 
             prediction.crying = score;
             foundCrying = true;
@@ -269,10 +284,12 @@ ClassificationStatus classifyAudioSlice(
         }
     }
 
-    // Ensure both model labels are available.
-    if (!foundCrying ||
+    if (
+        !foundCrying ||
         !foundNoise ||
-        prediction.crying + prediction.noise <= 0.0f) {
+        prediction.crying +
+            prediction.noise <= 0.0f
+    ) {
 
         ESP_LOGE(
             TAG,
@@ -282,11 +299,18 @@ ClassificationStatus classifyAudioSlice(
         return ClassificationStatus::Failed;
     }
 
-    // Store actual processing times.
-    prediction.dsp_ms = result.timing.dsp;
+    prediction.dsp_ms =
+        result.timing.dsp;
 
     prediction.inference_ms =
         result.timing.classification;
+
+    ESP_LOGI(
+        TAG,
+        "Crying: %.4f | Noise: %.4f",
+        prediction.crying,
+        prediction.noise
+    );
 
     return ClassificationStatus::Ready;
 }
