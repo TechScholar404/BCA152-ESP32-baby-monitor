@@ -484,7 +484,7 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 ## References and Acknowledgments
 
 - BCA152 Laboratory Activity No. 6 â€” ESP32 IoT Baby-Cry Monitoring System.
-- Laboratory Activity No. 1 â€” Incremental Development and Documentation Guidelines.
+- Laboratory Activity No. 1 Incremental Development and Documentation Guidelines.
 - Espressif ESP-IDF Documentation: https://docs.espressif.com/
 - ESP RainMaker: https://rainmaker.espressif.com/
 - Edge Impulse: https://edgeimpulse.com/
