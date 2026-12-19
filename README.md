@@ -299,6 +299,10 @@ Previously recorded results:
 
 Restore the normal application firmware after hardware unit testing.
 
+The final unit testing verification achieved 8/8 passed in two consecutive executions.
+
+See [Unit Testing Verification](docs/unit-testing.md).
+
 ## Static Code Analysis
 
 Cppcheck is used to identify potential software defects, unused functions, and coding issues.
@@ -409,3 +413,4 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
