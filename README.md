@@ -373,11 +373,19 @@ An 85% confidence threshold and three consecutive qualifying predictions were se
 
 ### Memory Management
 
-A quantized Edge Impulse model and configured flash partitions support deployment on the resource-constrained ESP32.
+The application monitors available heap, the largest
+free memory block, and minimum free heap.
 
-Previously recorded build results indicate that the firmware fits within the available application memory.
+| System Stage | Free Heap |
+|---|---:|
+| System startup | 176656 bytes |
+| Network initialized | 136700 bytes |
 
-Periodic runtime heap monitoring and task stack measurements require final verification.
+Startup memory diagnostics passed verification.
+Periodic monitoring and long-duration memory
+stability remain pending.
+
+See [Memory Verification](docs/memory-verification.md).
 
 ### Cloud Communication
 
@@ -413,4 +421,5 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
