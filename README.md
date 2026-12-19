@@ -374,6 +374,14 @@ pending.
 
 See [Controlled Fault Experiments](docs/fault-experiments.md).
 
+### Requirements Traceability
+
+The Requirements Traceability Matrix maps
+functional requirements to source code,
+verification results and known limitations.
+
+See [Requirements Traceability Matrix](docs/requirements-traceability.md).
+
 ## Engineering Decisions
 
 ### Machine Learning
@@ -434,6 +442,7 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
 
 
