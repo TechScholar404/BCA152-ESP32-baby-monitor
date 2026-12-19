@@ -382,6 +382,44 @@ verification results and known limitations.
 
 See [Requirements Traceability Matrix](docs/requirements-traceability.md).
 
+### Hardware and Verification Evidence
+
+#### Physical Hardware Setup
+
+![Hardware Setup](docs/images/hardware-setup.jpg)
+
+*ESP32 Baby Monitor with INMP441 microphone.*
+
+#### Edge Impulse Model Validation
+
+![Model Validation](docs/images/model-validation.png)
+
+*Model validation accuracy: 96.2%.*
+
+#### Edge Impulse Model Testing
+
+![Model Testing](docs/images/model-testing.png)
+
+*Model testing accuracy: 93.50%.*
+
+#### Firmware Build
+
+![Firmware Build](docs/images/build-success.png)
+
+*Successful firmware build with 28.6% RAM and 48.5% flash utilization.*
+
+#### Unit Testing
+
+![Unit Testing](docs/images/unit-testing.png)
+
+*All eight implemented unit tests passed.*
+
+#### Static Code Analysis
+
+![Static Analysis](docs/images/static-analysis.png)
+
+*Cppcheck analysis completed with no high or medium severity findings in the application source.*
+
 ## Engineering Decisions
 
 ### Machine Learning
@@ -442,6 +480,7 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
 
 
