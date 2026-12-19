@@ -361,6 +361,8 @@ An Alexa routine was configured to announce baby crying events. However, automat
 
 The attempted integration and its limitations address the documentation requirement of FR-10.
 
+See [Functional Verification Results](docs/functional-verification.md).
+
 ## Engineering Decisions
 
 ### Machine Learning
@@ -421,5 +423,6 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
 
