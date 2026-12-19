@@ -420,6 +420,16 @@ See [Requirements Traceability Matrix](docs/requirements-traceability.md).
 
 *Cppcheck analysis completed with no high or medium severity findings in the application source.*
 
+## Video Demonstration
+
+### Baby Crying Detection
+
+The video demonstrates the ESP32 Baby Monitor detecting baby crying using an I2S microphone and a trained Edge Impulse model.
+
+A recorded baby crying sound is played as the audio input. When crying is recognized, the serial monitor displays "CRYING DETECTED".
+
+<!-- Insert Baby Monitor video here -->
+
 ## Engineering Decisions
 
 ### Machine Learning
@@ -480,6 +490,7 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
 
 
