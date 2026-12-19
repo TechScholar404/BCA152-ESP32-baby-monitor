@@ -363,6 +363,17 @@ The attempted integration and its limitations address the documentation requirem
 
 See [Functional Verification Results](docs/functional-verification.md).
 
+### Controlled Fault Experiments
+
+The system includes error-handling mechanisms
+for audio acquisition, network interruptions,
+memory availability and audio uploading.
+
+Complete fault tolerance verification remains
+pending.
+
+See [Controlled Fault Experiments](docs/fault-experiments.md).
+
 ## Engineering Decisions
 
 ### Machine Learning
@@ -423,6 +434,7 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 - FreeRTOS: https://www.freertos.org/
 
 Acknowledgment is given to Asst. Prof. Paul Rodolf P. Castor, M.Sc., for the laboratory instructions and technical guidance.
+
 
 
 
