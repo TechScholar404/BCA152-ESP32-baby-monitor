@@ -428,7 +428,9 @@ The video demonstrates the ESP32 Baby Monitor detecting baby crying using an I2S
 
 A recorded baby crying sound is played as the audio input. When crying is recognized, the serial monitor displays "CRYING DETECTED".
 
-<!-- Insert Baby Monitor video here -->
+
+https://github.com/user-attachments/assets/1c05568b-3159-419c-b79e-58b51c97ee38
+
 
 ## Engineering Decisions
 
