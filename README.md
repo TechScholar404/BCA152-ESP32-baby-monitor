@@ -1,6 +1,6 @@
-# ESP32 IoT Baby-Cry Monitoring System
+﻿# ESP32 IoT Baby-Cry Monitoring System
 
-**Laboratory Activity No. 6 — BCA152 Microcontrollers**
+**Laboratory Activity No. 6 â€” BCA152 Microcontrollers**
 
 **Developer:** Kate Alexia Pansoy
 
@@ -20,6 +20,36 @@ The system performs audio classification directly on the ESP32 and reports cryin
 - Baby crying mobile notifications.
 - Alexa-compatible sensor integration.
 - Unit testing and static code analysis.
+
+### Edge Impulse Data Acquisition
+
+The ESP32 supports microphone recording and HTTPS
+uploading to Edge Impulse for dataset collection.
+
+| Configuration | Value |
+|---|---|
+| Recording duration | 3 seconds |
+| Maximum clips setting | 20 |
+| Supported labels | crying, noise |
+| Upload protocol | HTTPS |
+| Queue capacity | 16 chunks |
+| Samples per chunk | 128 |
+| Upload task allocation | On demand |
+
+### Physical Button Control
+
+| Button Action | Function |
+|---|---|
+| Short BOOT press | Start or stop recording |
+| Hold BOOT for 5 seconds | Reset Wi-Fi provisioning |
+
+The built-in BOOT button uses GPIO0.
+
+The uploader checks available memory, Wi-Fi connectivity,
+system time and recording completeness before uploading.
+
+Recording and uploading require final functional
+verification.
 
 ## Learning Objectives
 
@@ -98,10 +128,10 @@ The INMP441 microphone uses the following connections:
 |---|---|
 | VDD | 3.3V |
 | GND | GND |
-| SCK | Configured I2S bit-clock GPIO |
-| WS | Configured I2S word-select GPIO |
-| SD | Configured I2S data-input GPIO |
-| L/R | Selected microphone channel |
+| SCK | GPIO26 |
+| WS | GPIO25 |
+| SD | GPIO33 |
+| L/R | GND (left channel) |
 
 The exact GPIO assignments and channel selection must match the application source configuration and physical wiring.
 
@@ -112,6 +142,7 @@ The exact GPIO assignments and channel selection must match the application sour
 | FeedTask | 5 | Acquire microphone audio |
 | DetectTask | 4 | Process and prepare audio data |
 | ActionTask | 3 | Perform inference and handle classification results |
+| WifiReset | 2 | Handle BOOT button and Wi-Fi reset |
 
 Tasks cooperate to maintain continuous audio acquisition and classification.
 
@@ -164,25 +195,25 @@ Consecutive qualifying predictions reduce the likelihood of false state transiti
 
 ```text
 BCA152-ESP32-baby-monitor/
-├── components/
-│   └── ei_model/
-├── docs/
-├── include/
-│   └── CryConfirmation.hpp
-├── src/
-│   ├── main.cpp
-│   ├── AppAudio.cpp
-│   ├── AppDriver.cpp
-│   ├── AppModel.cpp
-│   ├── AppRmaker.cpp
-│   └── AppUploader.cpp
-├── test/
-│   └── test_cry_detection/
-│       └── test_main.cpp
-├── partitions.csv
-├── platformio.ini
-├── .gitignore
-└── README.md
+â”œâ”€â”€ components/
+â”‚   â””â”€â”€ ei_model/
+â”œâ”€â”€ docs/
+â”œâ”€â”€ include/
+â”‚   â””â”€â”€ CryConfirmation.hpp
+â”œâ”€â”€ src/
+â”‚   â”œâ”€â”€ main.cpp
+â”‚   â”œâ”€â”€ AppAudio.cpp
+â”‚   â”œâ”€â”€ AppDriver.cpp
+â”‚   â”œâ”€â”€ AppModel.cpp
+â”‚   â”œâ”€â”€ AppRmaker.cpp
+â”‚   â””â”€â”€ AppUploader.cpp
+â”œâ”€â”€ test/
+â”‚   â””â”€â”€ test_cry_detection/
+â”‚       â””â”€â”€ test_main.cpp
+â”œâ”€â”€ partitions.csv
+â”œâ”€â”€ platformio.ini
+â”œâ”€â”€ .gitignore
+â””â”€â”€ README.md
 ```
 
 ## Getting Started
@@ -369,8 +400,8 @@ ESP RainMaker provides remote monitoring and mobile notifications. Local audio c
 
 ## References and Acknowledgments
 
-- BCA152 Laboratory Activity No. 6 — ESP32 IoT Baby-Cry Monitoring System.
-- Laboratory Activity No. 1 — Incremental Development and Documentation Guidelines.
+- BCA152 Laboratory Activity No. 6 â€” ESP32 IoT Baby-Cry Monitoring System.
+- Laboratory Activity No. 1 â€” Incremental Development and Documentation Guidelines.
 - Espressif ESP-IDF Documentation: https://docs.espressif.com/
 - ESP RainMaker: https://rainmaker.espressif.com/
 - Edge Impulse: https://edgeimpulse.com/
